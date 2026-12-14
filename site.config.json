@@ -1,0 +1,10 @@
+{
+  "siteUrl": "",
+  "contactEmail": "",
+  "playStoreUrl": "https://play.google.com/store/apps/details?id=app.linglo.mobile",
+  "appStoreUrl": "",
+  "updated": "14 December 2026",
+  "aiProvider": "Google (Gemini)",
+  "ttsProvider": "Google Cloud Text-to-Speech",
+  "mailProvider": "our email provider"
+}
