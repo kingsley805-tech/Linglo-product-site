@@ -1,7 +1,8 @@
 // Builds the Linglo website into dist/: plain HTML, CSS and JS that any static host can serve.
 // Run: node website/build.mjs   (no packages needed)
 // Settings live in site.config.json. The privacy policy is read from proxy/privacy.html, so the app's server and
-// the website always show the same policy.
+// the website always show the same policy. Building inside the app's repo refreshes privacy-policy.html, the copy this
+// folder carries for when it is built on its own (for example by Vercel from the website's own repo).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,10 @@ const tokens = {
 };
 
 // The privacy policy, from the server's copy, with this site's own note added.
-const policy = fs.readFileSync(path.join(root, '..', 'proxy', 'privacy.html'), 'utf8');
+const serverPolicy = path.join(root, '..', 'proxy', 'privacy.html');
+const policyCopy = path.join(root, 'privacy-policy.html');
+const policy = fs.existsSync(serverPolicy) ? fs.readFileSync(serverPolicy, 'utf8') : fs.readFileSync(policyCopy, 'utf8');
+if (fs.existsSync(serverPolicy) && (!fs.existsSync(policyCopy) || fs.readFileSync(policyCopy, 'utf8') !== policy)) fs.writeFileSync(policyCopy, policy);
 const policyBody = policy.slice(policy.indexOf('<main>') + 6, policy.indexOf('</main>'))
   .replace(/<h1>.*?<\/h1>\s*/, '')
   .replace(/<p class="muted">.*?<\/p>\s*/, '')
@@ -132,8 +136,34 @@ for (const p of pages) {
 }
 fs.writeFileSync(path.join(out, 'robots.txt'), `User-agent: *\nAllow: /\n${siteUrl ? `Sitemap: ${siteUrl}/sitemap.xml\n` : ''}`);
 if (siteUrl) fs.writeFileSync(path.join(out, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${pages.filter((p) => !p.noindex).map((p) => `  <url><loc>${esc(siteUrl)}/${p.route}</loc></url>`).join('\n')}\n</urlset>\n`);
-// Security headers for hosts that read a _headers file (Netlify, Cloudflare Pages).
-fs.writeFileSync(path.join(out, '_headers'), `/*\n  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-${(await import('node:crypto')).createHash('sha256').update("try{var t=localStorage.getItem('linglo-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}").digest('base64')}'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()\n\n/assets/*\n  Cache-Control: public, max-age=604800\n`);
+// Security headers. Netlify and Cloudflare Pages read dist/_headers; Vercel reads vercel.json.
+const themeScript = "try{var t=localStorage.getItem('linglo-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}";
+const headers = {
+  'Content-Security-Policy': `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'sha256-${(await import('node:crypto')).createHash('sha256').update(themeScript).digest('base64')}'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'`,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+};
+const assetCache = 'public, max-age=604800';
+fs.writeFileSync(path.join(out, '_headers'), `/*\n${Object.entries(headers).map(([k, v]) => `  ${k}: ${v}`).join('\n')}\n\n/assets/*\n  Cache-Control: ${assetCache}\n`);
+const vercel = {
+  $schema: 'https://openapi.vercel.sh/vercel.json',
+  framework: null,
+  buildCommand: 'node build.mjs',
+  outputDirectory: 'dist',
+  trailingSlash: true,
+  headers: [
+    { source: '/(.*)', headers: Object.entries(headers).map(([key, value]) => ({ key, value })) },
+    { source: '/assets/(.*)', headers: [{ key: 'Cache-Control', value: assetCache }] },
+  ],
+};
+const vercelFile = path.join(root, 'vercel.json');
+const vercelText = `${JSON.stringify(vercel, null, 2)}\n`;
+if (!fs.existsSync(vercelFile) || fs.readFileSync(vercelFile, 'utf8') !== vercelText) {
+  // On Vercel the file has already been read, so a stale one would ship the wrong headers: stop instead.
+  if (process.env.VERCEL) { console.error('vercel.json is out of date. Run node website/build.mjs locally and commit vercel.json.'); process.exit(1); }
+  fs.writeFileSync(vercelFile, vercelText);
+}
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
 
 console.log(`Built ${pages.length} pages into ${path.relative(process.cwd(), out) || out}`);
